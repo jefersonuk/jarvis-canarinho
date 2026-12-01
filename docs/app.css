@@ -228,3 +228,12 @@ main { position: relative; z-index: 1; max-width: 1480px; margin: 0 auto; paddin
 footer.rodape { position: relative; z-index: 1; max-width: 1480px; margin: 0 auto; padding: 0 28px 90px; color: var(--mudo); font-size: 12.5px; line-height: 1.6; }
 footer.rodape details { margin-top: 8px; }
 .vazio { color: var(--mudo); font-size: 13px; }
+@media (max-width: 700px) {
+  .topo { flex-wrap: wrap; gap: 8px; padding: 10px 14px; position: static; }
+  .marca small { display: none; }
+  .chips { margin-left: 0; width: 100%; justify-content: space-between; }
+  .chips .chip:nth-child(2), .chips .chip:nth-child(3) { display: none; }
+  .fator { grid-template-columns: 120px 1fr 56px; font-size: 12px; }
+  .agenda li { grid-template-columns: 48px 22px 1fr; }
+  .agenda .vals { grid-column: 3; text-align: left; }
+}
