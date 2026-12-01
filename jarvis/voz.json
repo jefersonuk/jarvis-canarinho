@@ -1,1 +1,7 @@
-{"voice_id": null, "nome": null, "modelo": null, "efeito": "leve", "ajustes": {}}
+{
+ "voice_id": "3D5hbFUHWmzHrxFKCGOX",
+ "nome": "JARVIS Canarinho A",
+ "modelo": null,
+ "efeito": "nenhum",
+ "ajustes": {}
+}
