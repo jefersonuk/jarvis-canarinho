@@ -32,74 +32,121 @@ def _saudacao(h):
     return "Bom dia" if h < 12 else ("Boa tarde" if h < 18 else "Boa noite")
 
 
-def _dir(v, sobe="sobe", cai="cai"):
+def _dir(v, sobe="sobe", cai="cai", passado=False):
+    if passado:
+        sobe, cai = "subiu", "caiu"
     return sobe if (v or 0) >= 0 else cai
 
 
 def _eventos_chave(ctx, n=4):
-    hoje = ctx["data"]
+    dia = ctx.get("pregao") or ctx["data"]
     agora_ = ctx["gerado"][:16]
-    futuros = [e for e in ctx["agenda"] if e["quando"][:10] == hoje and not e["dia_todo"] and e["quando"][:16] >= agora_]
-    ev = [e for e in futuros if e["importancia"] == "alta"]
-    if len(ev) < n:
-        ev += [e for e in futuros if e["importancia"] == "média" and e not in ev][: n - len(ev)]
-    return sorted(ev, key=lambda e: e["quando"])[:n]
+    futuros = [e for e in ctx["agenda"] if e["quando"][:10] == dia and not e["dia_todo"] and e["quando"][:16] >= agora_]
+    imp = {"alta": 0, "média": 1, "baixa": 2}
+    pais = {"BR": 0, "US": 0, "EU": 1, "CN": 1}
+
+    def chave(e):
+        h = int(e["quando"][11:13])
+        return (imp[e["importancia"]], pais.get(e["pais"], 2), 0 if 8 <= h < 18 else 1, e["quando"])
+    ev, nomes = [], set()
+    for e in sorted((e for e in futuros if e["importancia"] != "baixa"), key=chave):
+        if e["evento"] not in nomes:
+            ev.append(e)
+            nomes.add(e["evento"])
+        if len(ev) == n:
+            break
+    return sorted(ev, key=lambda e: e["quando"])
 
 
-# ------------------------------------------------------------------ regras
+def _onde(p):
+    return {"BR": " no Brasil", "US": " nos Estados Unidos", "EU": " na zona do euro", "CN": " na China",
+            "JP": " no Japão"}.get(p, "")
+
+
 def por_regras(ctx):
     a = ctx["ativos"]
     v = ctx.get("vies") or {}
     w = ctx.get("wdo") or {}
     t = datetime.fromisoformat(ctx["gerado"])
+    alvo = datetime.fromisoformat(ctx.get("pregao") or ctx["data"]).date()
+    vespera = ctx.get("vespera")
     dxy, em = a.get("dxy", {}), (v.get("fatores") or [{}])[0].get("valor")
-    tnx, es = a.get("tnx", {}), a.get("es", {})
+    tnx, es, brent = a.get("tnx", {}), a.get("es", {}), a.get("brent", {})
     mes = mes_contrato(w.get("contrato"))
-    frases = ["%s, %s! %s" % (_saudacao(t.hour), NOME, ABERTURAS.get(t.weekday(), "Que excelente dia!")),
-              "São %s desta %s, e este é o seu preparo para o mini dólar." % (hora_fala(t), data_extenso(t.date()))]
-    if ctx.get("feriado"):
-        frases.append("Hoje não há pregão na B3: %s. Sigo acompanhando o exterior." % ctx["feriado"])
+    fech = (ctx.get("fechamento") or {}).get("entrada") or {}
+    if vespera:
+        frases = ["%s, %s! Missão de hoje cumprida; agora vamos preparar o próximo pregão." % (_saudacao(t.hour), NOME),
+                  "São %s, e o próximo pregão é %s, com abertura às 9 horas." % (hora_fala(t), data_extenso(alvo))]
+    else:
+        frases = ["%s, %s! %s" % (_saudacao(t.hour), NOME, ABERTURAS.get(alvo.weekday(), "Que excelente dia!")),
+                  "São %s desta %s, e este é o seu preparo para o pregão de hoje." % (hora_fala(t), data_extenso(alvo))]
+    if ctx.get("feriado") and not vespera:
+        frases.append("Hoje não há pregão na B3: %s." % ctx["feriado"])
+    # fechamento do dia
+    if fech.get("fechamento"):
+        frases.append("No fechamento de hoje, o mini dólar de %s terminou a %s pontos, %s de %s pontos sobre o ajuste anterior, com máxima de %s e mínima de %s." % (
+            mes, pts_fala(fech["fechamento"]), "alta" if fech["mov"] >= 0 else "queda", pts_fala(abs(fech["mov"])),
+            pts_fala(fech.get("maxima")), pts_fala(fech.get("minima"))))
+        if fech.get("resultado") in ("acerto", "erro"):
+            frases.append("O viés da manhã era de %s %s: resultado, %s." % (fech["direcao"], fech["forca"], fech["resultado"]))
+    elif vespera and w.get("fechamento_ontem"):
+        frases.append("O mini dólar de %s fechou hoje a %s pontos, com máxima de %s e mínima de %s." % (
+            mes, pts_fala(w["fechamento_ontem"]), pts_fala(w.get("maxima_ontem")), pts_fala(w.get("minima_ontem"))))
     # exterior
-    if dxy.get("ultimo"):
-        frases.append("No exterior, o DXY %s %s desde o fechamento da B3, a %s pontos." % (
-            _dir(dxy.get("desde_b3")), pct_fala(dxy.get("desde_b3")), br(dxy["ultimo"], 1)))
-    if em is not None:
-        frases.append("As moedas emergentes, México, África do Sul e Chile, %s em média %s contra o dólar." % (
-            "perdem" if em > 0 else "ganham", pct_fala(em)))
-    if tnx.get("ultimo"):
-        bps = tnx.get("var_dia") or 0
-        frases.append("O Treasury de 10 anos está em %s%%, %s de %s pontos-base no dia." % (
-            br(tnx["ultimo"], 2), "alta" if bps >= 0 else "queda", br(abs(bps), 0)))
-    if es.get("desde_b3") is not None:
-        frases.append("O S and P futuro %s %s." % (_dir(es["desde_b3"]), pct_fala(es["desde_b3"])))
-    # viés
+    if vespera:
+        if dxy.get("var_dia") is not None:
+            frases.append("No dia, o DXY %s %s, a %s pontos, e o Treasury de 10 anos fechou em %s%%, %s de %s pontos-base." % (
+                _dir(dxy.get("var_dia"), passado=True), pct_fala(dxy.get("var_dia")), br(dxy.get("ultimo"), 1), br(tnx.get("ultimo"), 2),
+                "alta" if (tnx.get("var_dia") or 0) >= 0 else "queda", br(abs(tnx.get("var_dia") or 0), 0)))
+        if em is not None:
+            frases.append("Desde o fechamento da B3, as moedas emergentes %s em média %s contra o dólar; a noite ainda está no começo." % (
+                "perdem" if em > 0 else "ganham", pct_fala(em)))
+        if brent.get("var_dia") is not None:
+            frases.append("O petróleo Brent %s %s no dia, a %s dólares." % (_dir(brent["var_dia"], passado=True), pct_fala(brent["var_dia"]), br(brent.get("ultimo"), 2)))
+    else:
+        if dxy.get("ultimo"):
+            frases.append("No exterior, o DXY %s %s desde o fechamento da B3, a %s pontos." % (
+                _dir(dxy.get("desde_b3")), pct_fala(dxy.get("desde_b3")), br(dxy["ultimo"], 1)))
+        if em is not None:
+            frases.append("As moedas emergentes, México, África do Sul e Chile, %s em média %s contra o dólar." % (
+                "perdem" if em > 0 else "ganham", pct_fala(em)))
+        if tnx.get("ultimo"):
+            bps = tnx.get("var_dia") or 0
+            frases.append("O Treasury de 10 anos está em %s%%, %s de %s pontos-base." % (
+                br(tnx["ultimo"], 2), "alta" if bps >= 0 else "queda", br(abs(bps), 0)))
+        if es.get("desde_b3") is not None:
+            frases.append("O S and P futuro %s %s." % (_dir(es["desde_b3"]), pct_fala(es["desde_b3"])))
     if v:
+        quando = "Por enquanto" if vespera else "Somando os fatores"
         if v["direcao"] == "neutro":
-            frases.append("Somando os fatores, o exterior está neutro para o dólar contra o real, com pontuação %s." % v["score"])
+            frases.append("%s, o exterior está neutro para o dólar contra o real, com pontuação %s." % (quando, v["score"]))
         else:
-            frases.append("Somando os fatores, o exterior pressiona o dólar para %s, de forma %s: pontuação %s, confiança %s." % (
-                "cima" if v["direcao"] == "alta" else "baixo", v["forca"], "mais %d" % v["score"] if v["score"] > 0
-                else "menos %d" % abs(v["score"]), v["confianca"]))
+            frases.append("%s, o exterior pressiona o dólar para %s, de forma %s: pontuação %s, confiança %s." % (
+                quando, "cima" if v["direcao"] == "alta" else "baixo", v["forca"],
+                "mais %d" % v["score"] if v["score"] > 0 else "menos %d" % abs(v["score"]), v["confianca"]))
         if v["concordancia"] < 0.5 and v["direcao"] != "neutro":
             frases.append("Os sinais estão trocados lá fora, então o fator local tende a pesar mais.")
-    # WDO
-    if w.get("fechamento_ontem"):
+    # WDO e referências
+    if not vespera and w.get("fechamento_ontem"):
         trecho = "O contrato de %s fechou o último pregão a %s pontos" % (mes, pts_fala(w["fechamento_ontem"]))
         if w.get("ajuste_ontem"):
             trecho += ", com ajuste em %s" % pts_fala(w["ajuste_ontem"])
         frases.append(trecho + ".")
+    if vespera and w.get("ajuste_status") == "pendente":
+        frases.append("O ajuste de hoje ainda não foi publicado pela B3; até lá, a referência é o fechamento.")
     if w.get("abertura_estimada"):
-        frases.append("Pelo exterior, a referência de abertura fica perto de %s pontos." % pts_fala(w["abertura_estimada"]))
+        frases.append("Pelo exterior, a referência de abertura fica perto de %s pontos%s." % (
+            pts_fala(w["abertura_estimada"]), ", e ela será recalculada de madrugada" if vespera else ""))
     amp = ctx.get("amplitude") or {}
     if amp.get("pts"):
-        frases.append("A amplitude típica do dia tem sido de uns %s pontos." % pts_fala(amp["pts"]))
+        frases.append("A amplitude típica do pregão tem sido de uns %s pontos." % pts_fala(amp["pts"]))
     c = ctx.get("calib") or {}
-    if c.get("acerto_gap") is not None and c.get("n_gap"):
+    if c.get("acerto_gap") is not None and c.get("n_gap") and not vespera:
         frases.append("Na calibração dos últimos %d pregões com sinal, esta leitura acertou a direção da abertura em %d%% das vezes, e a do restante do pregão em %d%%." % (
             c["n_gap"], round(c["acerto_gap"] * 100), round((c.get("acerto_dia") or 0) * 100)))
         if c["n_gap"] < 60:
             frases.append("A amostra ainda é pequena, então trate como pista, não como regra.")
-    # agenda
+    # agenda do pregão-alvo, com o impacto dos dois principais
     ev = _eventos_chave(ctx)
     if ev:
         partes, vistos = [], set()
@@ -107,12 +154,12 @@ def por_regras(ctx):
             if e["evento"] in vistos:
                 continue
             vistos.add(e["evento"])
-            q = datetime.fromisoformat(e["quando"])
-            onde = {"BR": " no Brasil", "US": " nos Estados Unidos", "EU": " na zona do euro",
-                    "CN": " na China", "JP": " no Japão"}.get(e["pais"], "")
-            partes.append("às %s, %s%s" % (hora_fala(q), re.sub(r"\s*\(.*?\)", "", e["evento"]), onde))
-        frases.append("Na agenda de hoje: " + "; ".join(partes) + ".")
-    # notícias
+            partes.append("às %s, %s%s" % (hora_fala(datetime.fromisoformat(e["quando"])),
+                                           re.sub(r"\s*\(.*?\)", "", e["evento"]), _onde(e["pais"])))
+        frases.append(("Na agenda do pregão de amanhã: " if vespera else "Na agenda de hoje: ") + "; ".join(partes) + ".")
+        for e in [x for x in ev if x["importancia"] == "alta"][:2]:
+            if e.get("impacto"):
+                frases.append("Sobre %s: %s" % (re.sub(r"\s*\(.*?\)", "", e["evento"]), e["impacto"]))
     nots = ctx.get("noticias") or []
     if nots:
         frases.append("Nas manchetes:")
@@ -120,33 +167,38 @@ def por_regras(ctx):
             frases.append("Segundo %s: %s." % (n["fonte"], n["titulo"].rstrip(". ")))
     for x in (ctx.get("atencao") or [])[:2]:
         frases.append("Atenção: %s" % x.rstrip(".") + ".")
-    frases.append("Lembrando que isto é contexto, não recomendação. Bom pregão, %s! Se quiser destrinchar "
-                  "qualquer ponto, estou no console." % NOME)
+    if vespera:
+        frases.append("Lembrando que isto é contexto, não recomendação. Atualizo tudo às 6 e 40 com a noite lá fora. Bom descanso, %s!" % NOME)
+    else:
+        frases.append("Lembrando que isto é contexto, não recomendação. Bom pregão, %s! Se quiser destrinchar "
+                      "qualquer ponto, estou no console." % NOME)
 
-    # manchete e leituras
+    # manchete, leituras e cenários
+    rot = "Véspera de %s" % alvo.strftime("%d/%m") if vespera else None
     if v and v["direcao"] != "neutro":
         manchete = "Exterior empurra o dólar para %s (%+d) — confiança %s" % (
             "cima" if v["direcao"] == "alta" else "baixo", v["score"], v["confianca"])
     else:
-        manchete = "Exterior neutro para o dólar — o dia depende da agenda e do fator local"
-    lg = "DXY %s %s, emergentes %s %s e Treasury 10a a %s%%." % (
-        _dir(dxy.get("desde_b3")), pct_fala(dxy.get("desde_b3")), "perdem" if (em or 0) > 0 else "ganham",
-        pct_fala(em), br(tnx.get("ultimo"), 2))
+        manchete = "Exterior neutro para o dólar — o pregão depende da agenda e do fator local"
+    if rot:
+        manchete = rot + ": " + manchete[0].lower() + manchete[1:]
+    lg = "DXY %s %s %s, emergentes %s %s e Treasury 10a a %s%%." % (
+        _dir(dxy.get("var_dia" if vespera else "desde_b3")), pct_fala(dxy.get("var_dia" if vespera else "desde_b3")),
+        "no dia" if vespera else "desde a B3", "perdem" if (em or 0) > 0 else "ganham", pct_fala(em), br(tnx.get("ultimo"), 2))
     di = (ctx.get("local") or {}).get("di") or {}
     ll = "Juros futuros (%s) em %s%%; " % (di.get("contrato", "DI"), br(di.get("ultimo") or di.get("ajuste_anterior"), 3)) if di else ""
     if nots:
-        temas = sorted({t for n in nots[:5] for t in n.get("tags", []) if t in ("Fiscal", "BC/Juros", "Política")})
+        temas = sorted({t_ for n in nots[:5] for t_ in n.get("tags", []) if t_ in ("Fiscal", "BC/Juros", "Política")})
         ll += "temas locais em destaque: %s." % (", ".join(temas) or "câmbio")
     cen = []
     if w.get("abertura_estimada"):
         cen.append({"nome": "Base", "gatilho": "Exterior se mantém",
-                    "descricao": "Abertura perto de %s e oscilação de ~%s pontos em torno do ajuste." % (
+                    "descricao": "Abertura perto de %s e oscilação de ~%s pontos em torno da referência." % (
                         pts_fala(w["abertura_estimada"]), pts_fala(amp.get("pts")))})
     if ev:
         e = ev[0]
         cen.append({"nome": "Agenda", "gatilho": "%s às %s" % (e["evento"], datetime.fromisoformat(e["quando"]).strftime("%H:%M")),
-                    "descricao": "Número acima do consenso tende a %s o dólar lá fora; abaixo, o contrário." % (
-                        "fortalecer" if e.get("efeito_surpresa", 0) >= 0 else "enfraquecer")})
+                    "descricao": e.get("impacto") or "Surpresa no número muda o rumo do dia."})
     cen.append({"nome": "Local", "gatilho": "Fiscal / Banco Central",
                 "descricao": "Ruído fiscal ou fala do BC pode descolar o real do exterior, como indica a correlação recente."})
     return {"manchete": manchete, "roteiro": frases, "leitura_global": lg, "leitura_local": ll,
@@ -194,6 +246,7 @@ O "roteiro" será lido por voz sintética. Escreva 18 a 30 frases curtas (230 a 
 - ordem: exterior (DXY, emergentes, Treasuries, bolsas, commodities) → viés e confiança → WDO (fechamento, ajuste, referência de abertura, amplitude) → agenda do dia com horários → duas ou três notícias → o que mudaria o cenário;
 - números no formato brasileiro (5.604 pontos; 0,32%); horários por extenso ("às 10 e 30", "às 12 horas");
 - escreva "pontos-base" em vez de bps, "S and P" em vez de S&P, sem siglas obscuras, sem emojis, sem markdown.
+Pregão-alvo: o JSON traz "pregao_alvo" e "vespera". Se vespera = true, o pregão de hoje já fechou: comece pelo fechamento de hoje (campo "fechamento_do_dia", se houver), fale do exterior no dia e desde as 18h, e prepare o pregão-alvo (agenda dele, referência de abertura, o que observar de madrugada); diga que a leitura será atualizada às 6 e 40. Use o campo "impacto" de cada evento da agenda para explicar como ele pode mexer no WDO.
 A "manchete" tem no máximo 110 caracteres. "leitura_global" e "leitura_local" têm 2 a 3 frases cada.
 "cenarios": 2 ou 3 (ex.: base, alternativo, risco), cada um com gatilho objetivo. "atencao": até 4 alertas curtos."""
 
@@ -207,10 +260,12 @@ def _compacto(ctx):
     calib = {k: v for k, v in (ctx.get("calib") or {}).items() if k not in ("serie", "desvios")}
     return {
         "agora": ctx["gerado"], "data": ctx["data"], "feriado_b3": ctx.get("feriado"),
+        "pregao_alvo": ctx.get("pregao"), "vespera": ctx.get("vespera"),
+        "fechamento_do_dia": (ctx.get("fechamento") or {}).get("entrada"),
         "ativos_exterior": a, "vies_do_motor": ctx.get("vies"), "calibracao_60d": calib,
         "regime_usdbrl": ctx.get("regime"), "wdo": ctx.get("wdo"), "amplitude": ctx.get("amplitude"),
         "niveis": ctx.get("niveis"), "local": ctx.get("local"),
-        "agenda": [{k: e.get(k) for k in ("quando", "pais", "evento", "importancia", "consenso", "anterior", "atual")}
+        "agenda": [{k: e.get(k) for k in ("quando", "pais", "evento", "importancia", "consenso", "anterior", "atual", "impacto")}
                    for e in ctx.get("agenda") or [] if e["importancia"] != "baixa"],
         "noticias": nots, "alertas_do_motor": ctx.get("atencao"),
     }
@@ -277,30 +332,3 @@ def gera(ctx, erros):
     out = por_regras(ctx)
     out["cerebro"] = "regras"
     return out
-
-
-# ------------------------------------------------------------------ fechamento
-def roteiro_fechamento(ctx, fech):
-    w = ctx.get("wdo") or {}
-    frases = ["Boa noite, %s! Fechamento do pregão desta %s." % (NOME, data_extenso(datetime.fromisoformat(ctx["gerado"]).date()))]
-    if fech.get("fechamento"):
-        frases.append("O mini dólar de %s terminou a %s pontos, %s de %s pontos sobre o ajuste anterior." % (
-            mes_contrato(w.get("contrato")), pts_fala(fech["fechamento"]),
-            "alta" if fech["mov"] >= 0 else "queda", pts_fala(abs(fech["mov"]))))
-        if w.get("maxima") and w.get("minima"):
-            frases.append("A máxima foi %s e a mínima %s: amplitude de %s pontos." % (
-                pts_fala(w["maxima"]), pts_fala(w["minima"]), pts_fala(w["maxima"] - w["minima"])))
-    if fech.get("resultado") in ("acerto", "erro"):
-        frases.append("O viés da manhã era de %s %s, e o resultado foi um %s." % (
-            fech["direcao"], fech["forca"], fech["resultado"]))
-    elif fech.get("resultado") == "neutro":
-        frases.append("O viés da manhã era neutro, então o dia não entra no placar.")
-    pl = ctx.get("placar") or {}
-    if pl.get("n"):
-        frases.append("No placar, são %d acertos em %d dias com sinal." % (pl["acertos"], pl["n"]))
-    amanha = [e for e in ctx.get("agenda") or [] if e["quando"][:10] > ctx["data"] and e["importancia"] == "alta"][:3]
-    if amanha:
-        frases.append("Para o próximo pregão, atenção a: " + "; ".join(
-            "%s às %s" % (e["evento"], hora_fala(datetime.fromisoformat(e["quando"]))) for e in amanha) + ".")
-    frases.append("O briefing completo sai antes da abertura. Bom descanso, %s!" % NOME)
-    return frases

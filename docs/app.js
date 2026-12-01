@@ -35,7 +35,7 @@ function topo() {
   const n = D.narrativa || {};
   $('chipCerebro').innerHTML = 'cérebro <b>' + esc(n.cerebro === 'regras' ? 'regras' : (n.cerebro || '—')) + '</b>';
   $('atualizado').textContent = hhmm(D.atualizado);
-  $('dataExtenso').textContent = D.data_extenso || '';
+  $('dataExtenso').textContent = D.pregao_extenso ? (D.vespera ? 'véspera do pregão de ' : 'pregão de ') + D.pregao_extenso : (D.data_extenso || '');
 }
 
 function statusPregao() {
@@ -44,11 +44,14 @@ function statusPregao() {
   $('relogio').textContent = relogio;
   if (!D) return;
   let txt, cls = 'ponto';
-  const semPregao = D.feriado && D.data === t.data;
-  if (semPregao) { txt = 'sem pregão · ' + D.feriado; cls = 'ponto off'; }
-  else if (min < 9 * 60) { txt = 'pré-abertura · abre em <b>' + dur(9 * 3600 - seg) + '</b>'; cls = 'ponto amarelo'; }
-  else if (min < 18 * 60) { txt = 'pregão aberto · fecha em <b>' + dur(18 * 3600 - seg) + '</b>'; }
-  else { txt = 'pregão encerrado'; cls = 'ponto off'; }
+  const alvo = D.pregao || D.data;
+  const abre = new Date(alvo + 'T09:00:00-03:00').getTime(), falta = (abre - Date.now()) / 1000;
+  const hojeTemPregao = alvo === t.data;
+  if (hojeTemPregao && min >= 9 * 60 && min < 18 * 60) { txt = 'pregão aberto · fecha em <b>' + dur(18 * 3600 - seg) + '</b>'; }
+  else if (falta > 0) {
+    const quando = hojeTemPregao ? 'pré-abertura' : (min >= 18 * 60 && alvo > t.data ? 'pregão encerrado' : 'sem pregão hoje');
+    txt = quando + ' · próximo abre em <b>' + dur(falta) + '</b>'; cls = hojeTemPregao ? 'ponto amarelo' : 'ponto off';
+  } else { txt = 'pregão encerrado'; cls = 'ponto off'; }
   $('statusPregao').innerHTML = txt; $('pontoStatus').className = cls;
   // contagem do próximo evento
   const prox = document.querySelector('.agenda li.proximo');
@@ -69,8 +72,10 @@ function diagnostico() {
   const kp = [];
   if (w.pre_abertura !== false && w.abertura_estimada) kp.push(['Abertura estimada', pts(w.abertura_estimada), `gap ${fmt(v.gap_estimado_pct, 2, true)}% · acerto ${c.acerto_gap != null ? Math.round(c.acerto_gap * 100) + '%' : '—'}`]);
   else if (w.ultimo) kp.push(['WDO agora', pts(w.ultimo), `${fmt(w.ultimo - (w.ajuste_anterior || w.ultimo), 1, true)} pts vs ajuste`]);
-  kp.push(['Ajuste anterior', pts(w.ajuste_ontem ?? w.ajuste_anterior), w.ajuste_status === 'oficial' || !w.ajuste_status ? 'B3' : 'B3 · ' + w.ajuste_status]);
-  kp.push(['Fechamento anterior', pts(w.fechamento_ontem), w.sessao_anterior ? w.sessao_anterior.split('-').reverse().slice(0, 2).join('/') : '']);
+  const dataSess = w.sessao_anterior ? w.sessao_anterior.split('-').reverse().slice(0, 2).join('/') : '';
+  if (w.fechado_hoje && !w.ajuste_ontem) kp.push(['Ajuste de hoje', 'pendente', 'B3 publica até a abertura · anterior ' + pts(w.ajuste_usado_hoje)]);
+  else kp.push([w.fechado_hoje ? 'Ajuste de hoje' : 'Ajuste anterior', pts(w.ajuste_ontem ?? w.ajuste_anterior), (w.ajuste_status === 'oficial' || !w.ajuste_status ? 'B3' : 'B3 · ' + w.ajuste_status) + (dataSess ? ' · ' + dataSess : '')]);
+  kp.push([w.fechado_hoje ? 'Fechamento de hoje' : 'Fechamento anterior', pts(w.fechamento_ontem), w.fechado_hoje ? 'máx ' + pts(w.maxima_ontem) + ' · mín ' + pts(w.minima_ontem) : dataSess]);
   kp.push(['Amplitude típica', a.pts ? fmt(a.pts, 0) + ' pts' : '—', a.fonte ? `${a.n} pregões · ${a.fonte}` : '']);
   $('kpis').innerHTML = kp.map(([l, b, s]) => `<div class="kpi"><label>${l}</label><b class="num">${b}</b><span>${esc(s)}</span></div>`).join('');
   $('leituraGlobal').textContent = n.leitura_global || '—';
@@ -82,11 +87,11 @@ function wdo() {
   const w = D.wdo || {};
   $('wdoContrato').textContent = w.contrato || '—';
   $('wdoCarimbo').textContent = w.carimbo ? 'B3 ' + w.carimbo.slice(11, 16) + ' · atraso até 15 min' : '';
-  const ref = w.ajuste_anterior, ult = w.em_sessao ? w.ultimo : (w.fechamento_ontem || w.ultimo);
+  const ref = w.fechado_hoje ? (w.ajuste_usado_hoje || w.ajuste_anterior) : w.ajuste_anterior, ult = w.em_sessao ? w.ultimo : (w.fechamento_ontem || w.ultimo);
   $('wdoPreco').textContent = pts(ult);
   const dv = ult && ref ? ult - ref : null;
   $('wdoVar').innerHTML = dv == null ? '' : `<span class="${dv >= 0 ? 'alta' : 'baixa'}">${fmt(dv, 1, true)} pts (${fmt(dv / ref * 100, 2, true)}%)</span> <span style="color:var(--mudo);font-size:13px">vs ajuste ${pts(ref)}</span>`;
-  const hoje = w.em_sessao;
+  const hoje = w.em_sessao || w.fechado_hoje;
   const cel = [
     [hoje ? 'Abertura' : 'Abertura ant.', hoje ? w.abertura : w.abertura_ontem], [hoje ? 'Máxima' : 'Máxima ant.', hoje ? w.maxima : w.maxima_ontem],
     [hoje ? 'Mínima' : 'Mínima ant.', hoje ? w.minima : w.minima_ontem], ['Preço médio', w.medio],
@@ -159,7 +164,7 @@ function agenda() {
     } else if (e.consenso || e.anterior) vals = `cons ${esc(e.consenso || '—')} · ant ${esc(e.anterior || '—')}`;
     const extras = (e.extras || []).filter(x => x.atual || x.consenso).map(x => `${esc(x.original)}: ${esc(x.atual || x.consenso)}`).join(' · ');
     html += `<li class="${cls}" data-quando="${e.quando}"><span class="hora num">${e.dia_todo ? 'dia' : hhmm(e.quando)}</span><span>${e.bandeira || ''}</span>
-      <div class="ev"><b>${esc(e.evento)}</b><span class="pips ${imp}"><i></i><i></i><i></i></span>${cls === 'proximo' ? '<span class="contagem"></span>' : ''}<small>${esc(e.original !== e.evento ? e.original : '')}${extras ? ' · ' + extras : ''}</small></div>
+      <div class="ev"><b>${esc(e.evento)}</b><span class="pips ${imp}"><i></i><i></i><i></i></span>${cls === 'proximo' ? '<span class="contagem"></span>' : ''}<small>${esc(e.original !== e.evento ? e.original : '')}${extras ? ' · ' + extras : ''}</small>${e.impacto && e.importancia !== 'baixa' && !passou ? `<small class="impacto">→ ${esc(e.impacto)}</small>` : ''}</div>
       <span class="vals num">${vals}</span></li>`;
   }
   alvo.innerHTML = html || '<li class="vazio">Agenda indisponível.</li>';

@@ -27,6 +27,8 @@ def compacta(d, audio_url=None):
     audio = d.get("audio") or {}
     return {
         "data": d.get("data"), "gerado": d.get("gerado"), "modo": d.get("modo"),
+        "pregao": d.get("pregao") or d.get("data"), "pregao_extenso": d.get("pregao_extenso"),
+        "vespera": bool(d.get("vespera")), "fechamento": (d.get("fechamento") or {}).get("entrada"),
         "manchete": n.get("manchete"), "roteiro": n.get("roteiro") or [],
         "leitura_global": n.get("leitura_global"), "leitura_local": n.get("leitura_local"),
         "cenarios": n.get("cenarios") or [], "atencao": d.get("atencao") or [], "cerebro": n.get("cerebro"),
@@ -34,7 +36,8 @@ def compacta(d, audio_url=None):
             "fatores": [{"nome": f["nome"], "valor": f.get("valor"), "contrib": f.get("contrib")} for f in v.get("fatores") or []]},
         "wdo": {k: w.get(k) for k in ("contrato", "vencimento", "ajuste_ontem", "ajuste_status", "fechamento_ontem",
                                       "maxima_ontem", "minima_ontem", "abertura_estimada", "ultimo", "abertura",
-                                      "maxima", "minima", "carimbo", "limite_alto", "limite_baixo")},
+                                      "maxima", "minima", "carimbo", "limite_alto", "limite_baixo",
+                                      "fechado_hoje", "ajuste_usado_hoje")},
         "niveis": d.get("niveis") or [], "amplitude": d.get("amplitude"),
         "calib": {k: r2(v_) if isinstance(v_, float) else v_ for k, v_ in (d.get("calib") or {}).items()
                   if k not in ("serie", "desvios")},
@@ -44,7 +47,7 @@ def compacta(d, audio_url=None):
         "ativos": {k: {"nome": a["nome"], "ultimo": r2(a.get("ultimo")), "desde_b3": r2(a.get("desde_b3")),
                        "var_dia": r2(a.get("var_dia"))} for k, a in (d.get("ativos") or {}).items()},
         "local_txt": local_txt,
-        "agenda": [{k: e.get(k) for k in ("quando", "pais", "evento", "importancia", "consenso", "anterior", "atual")}
+        "agenda": [{k: e.get(k) for k in ("quando", "pais", "evento", "importancia", "consenso", "anterior", "atual", "impacto")}
                    for e in d.get("agenda") or [] if e.get("importancia") != "baixa"][:40],
         "noticias": [{k: x.get(k) for k in ("titulo", "fonte", "quando", "link", "resumo", "tags")}
                      for x in (d.get("noticias") or [])[:10]],

@@ -76,6 +76,43 @@ def classifica(nome, pais):
     return ("baixa" if pais in PAISES_FOCO else None), None, 0
 
 
+# Como cada tipo de evento costuma mexer no WDO (positivo = dólar sobe contra o real)
+IMPACTO_ESPECIFICO = [
+    (r"payroll|nonfarm", "Payroll forte (acima do consenso) fortalece o dólar lá fora e tende a puxar o WDO para cima; fraco alivia. É o dado que mais mexe no mês."),
+    (r"cpi|pce|ppi", "Inflação americana acima do consenso adia cortes do Fed, sobe os Treasuries e tende a puxar o WDO para cima; abaixo, alivia."),
+    (r"decisão de juros|fed:|fomc|coletiva do fed|presidente do fed", "Fed mais duro que o esperado (juros altos por mais tempo) fortalece o dólar e pressiona o WDO para cima; tom brando alivia. Volatilidade alta no anúncio."),
+    (r"copom", "Copom mais duro (Selic alta por mais tempo) aumenta o diferencial de juros e tende a fortalecer o real (WDO para baixo); corte ou tom brando, o contrário."),
+    (r"ipca", "IPCA acima do consenso eleva os juros futuros; em geral fortalece o real (WDO para baixo), mas se vier junto com ruído fiscal o dólar pode subir."),
+    (r"pib", "PIB acima do consenso sustenta juros altos por mais tempo e tende a favorecer o real (WDO para baixo); abaixo do consenso, o contrário."),
+    (r"fiscal|resultado|dívida", "Resultado fiscal pior que o esperado aumenta o prêmio de risco do Brasil e tende a puxar o WDO para cima; melhor, alivia."),
+    (r"focus", "Revisões do Focus para Selic, inflação e câmbio mexem nos juros futuros e no WDO; costuma ser efeito pequeno."),
+    (r"seguro-desemprego|desemprego", "Desemprego ou pedidos de auxílio acima do consenso (economia mais fraca) enfraquecem o dólar lá fora e aliviam o WDO; abaixo, pressionam."),
+    (r"adp|jolts|ism|varejo|confiança|bens duráveis|produção industrial|pmi", "Dado americano acima do consenso fortalece o dólar e tende a puxar o WDO para cima; abaixo, alivia. Efeito moderado, maior quando surpreende muito."),
+    (r"bce|zona do euro|cpi núcleo", "Mexe no euro, o maior peso do DXY: euro forte (BCE duro, inflação alta) derruba o DXY e alivia o WDO; euro fraco, o contrário."),
+    (r"petróleo", "Estoques mexem no petróleo; petróleo em alta costuma favorecer o real (WDO para baixo). Efeito pequeno."),
+    (r"leilão do tesouro", "Leilão com demanda fraca sobe os rendimentos dos Treasuries e tende a fortalecer o dólar; efeito pequeno."),
+    (r"feriado", "Liquidez menor lá fora: menos referência para o real e movimentos que podem exagerar."),
+]
+
+
+def impacto(e):
+    n = e["evento"].lower()
+    if e["pais"] == "CN":
+        return "China mais forte ajuda commodities e moedas emergentes: tende a fortalecer o real (WDO para baixo)."
+    if e["pais"] in ("EU", "DE"):
+        return "Mexe no euro, o maior peso do DXY: euro forte (dado ou BCE mais duro) derruba o DXY e alivia o WDO; euro fraco, o contrário. Efeito indireto."
+    if e["pais"] == "US" and re.search(r"pib", n):
+        return "PIB americano acima do consenso fortalece o dólar lá fora e tende a puxar o WDO para cima; abaixo, alivia."
+    for rx, txt in IMPACTO_ESPECIFICO:
+        if re.search(rx, n):
+            return txt
+    if e["pais"] == "US":
+        return "Surpresa positiva tende a fortalecer o dólar lá fora (WDO para cima); negativa, o contrário."
+    if e["pais"] == "BR":
+        return "Dado local: surpresa mexe primeiro nos juros futuros e, por tabela, no real."
+    return ""
+
+
 def _num(s):
     if not s:
         return None
@@ -190,8 +227,12 @@ def ibge(ini, fim, erros):
     return ev
 
 
-def monta(hoje, amanha, erros):
-    ev = nasdaq(hoje, erros) + nasdaq(amanha, erros)
+def monta(dias, erros):
+    dias = sorted(set(dias))
+    hoje, amanha = dias[0], dias[-1]
+    ev = []
+    for d in dias:
+        ev += nasdaq(d, erros)
     # Forex Factory: sobe para "alta" o que ela marca como High no mesmo horário e país
     altos = set()
     mapa_ff = {"USD": "US", "EUR": "EU", "CNY": "CN", "JPY": "JP", "BRL": "BR"}
@@ -212,7 +253,7 @@ def monta(hoje, amanha, erros):
         if e["quando"][:16] not in br_horas and e["importancia"] != "baixa":
             ev.append(e)
     # Focus às segundas, se a Nasdaq não trouxe
-    for d in (hoje, amanha):
+    for d in dias:
         if d.weekday() == 0 and not any("Focus" in e["evento"] and e["quando"][:10] == d.isoformat() for e in ev):
             ev.append({"quando": datetime(d.year, d.month, d.day, 8, 25, tzinfo=BRT).isoformat(),
                        "dia_todo": False, "pais": "BR", "bandeira": BANDEIRA["BR"], "evento": "Boletim Focus",
@@ -230,5 +271,7 @@ def monta(hoje, amanha, erros):
         elif e["original"].lower() != grupos[k]["original"].lower() or e["atual"] or e["consenso"]:
             grupos[k]["extras"].append({kk: e[kk] for kk in ("original", "atual", "consenso", "anterior", "surpresa")})
     ev = list(grupos.values())
+    for e in ev:
+        e["impacto"] = impacto(e)
     # baixa importância só entra para EUA/Brasil
     return [e for e in ev if e["importancia"] != "baixa" or e["pais"] in ("US", "BR")]

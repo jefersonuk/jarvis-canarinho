@@ -237,3 +237,5 @@ footer.rodape details { margin-top: 8px; }
   .agenda li { grid-template-columns: 48px 22px 1fr; }
   .agenda .vals { grid-column: 3; text-align: left; }
 }
+
+.agenda .ev small.impacto { color: var(--txt2); margin-top: 3px; line-height: 1.4; }

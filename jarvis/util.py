@@ -128,6 +128,12 @@ def ultimo_util_mes(d):
     return u
 
 
+def pregao_alvo(t):
+    """O pregão que importa agora: o de hoje até as 18h; depois disso (ou em dia sem pregão), o próximo."""
+    d = t.date()
+    return d if (dia_util(d) and t.hour < 18) else util_seguinte(d)
+
+
 def fechamento_b3_anterior(t):
     """18:00 BRT do último pregão encerrado antes de t."""
     d = t.date()
@@ -157,7 +163,11 @@ def pct_fala(v, casas=2):
 
 
 def pts_fala(v):
-    return br(round(v), 0) if v is not None else "sem dado"
+    """Pontos do WDO para a fala: mantém o meio ponto (5.621,5) e arredonda o resto."""
+    if v is None:
+        return "sem dado"
+    m = round(v * 2) / 2
+    return br(m, 1) if m != int(m) else br(m, 0)
 
 
 def hora_fala(dt):
