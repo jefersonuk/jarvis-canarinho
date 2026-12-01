@@ -12,6 +12,14 @@ from .util import br, data_extenso, hora_fala, pct_fala, pts_fala
 
 MODELO = "claude-opus-5-5"
 TRATAMENTO = "senhor"
+NOME = "Jeferson"
+ABERTURAS = {  # uma por dia da semana, para a saudação não soar repetida
+    0: "Semana nova, mercado novo, e eu já estou com todos os sistemas online!",
+    1: "Que excelente dia para operar! Os sistemas estão afiados.",
+    2: "Meio de semana e o radar está ligado em tudo o que mexe com o dólar!",
+    3: "Que dia promissor! Café na mão e vamos ao mapa do pregão.",
+    4: "Sexta-feira, reta final da semana! Vamos fechar com chave de ouro.",
+}
 MESES_WDO = {"F": "janeiro", "G": "fevereiro", "H": "março", "J": "abril", "K": "maio", "M": "junho",
              "N": "julho", "Q": "agosto", "U": "setembro", "V": "outubro", "X": "novembro", "Z": "dezembro"}
 
@@ -47,8 +55,8 @@ def por_regras(ctx):
     dxy, em = a.get("dxy", {}), (v.get("fatores") or [{}])[0].get("valor")
     tnx, es = a.get("tnx", {}), a.get("es", {})
     mes = mes_contrato(w.get("contrato"))
-    frases = ["%s, %s." % (_saudacao(t.hour), TRATAMENTO),
-              "São %s desta %s. Este é o seu preparo para o mini dólar." % (hora_fala(t), data_extenso(t.date()))]
+    frases = ["%s, %s! %s" % (_saudacao(t.hour), NOME, ABERTURAS.get(t.weekday(), "Que excelente dia!")),
+              "São %s desta %s, e este é o seu preparo para o mini dólar." % (hora_fala(t), data_extenso(t.date()))]
     if ctx.get("feriado"):
         frases.append("Hoje não há pregão na B3: %s. Sigo acompanhando o exterior." % ctx["feriado"])
     # exterior
@@ -112,7 +120,8 @@ def por_regras(ctx):
             frases.append("Segundo %s: %s." % (n["fonte"], n["titulo"].rstrip(". ")))
     for x in (ctx.get("atencao") or [])[:2]:
         frases.append("Atenção: %s" % x.rstrip(".") + ".")
-    frases.append("Lembrando que isto é contexto, não recomendação. Bom pregão, %s." % TRATAMENTO)
+    frases.append("Lembrando que isto é contexto, não recomendação. Bom pregão, %s! Se quiser destrinchar "
+                  "qualquer ponto, estou no console." % NOME)
 
     # manchete e leituras
     if v and v["direcao"] != "neutro":
@@ -168,9 +177,9 @@ ESQUEMA = {
     "additionalProperties": False,
 }
 
-SISTEMA = """Você é o J.A.R.V.I.S. Canarinho, assistente pessoal de um trader brasileiro de mini dólar (WDOFUT, B3).
+SISTEMA = """Você é o J.A.R.V.I.S. Canarinho, assistente pessoal do Jeferson, trader brasileiro de mini dólar (WDOFUT, B3).
 Todas as manhãs você prepara o briefing antes do pregão, em português do Brasil, com o tom de um mordomo-analista:
-preciso, calmo, levemente espirituoso, nunca prolixo. Trate o usuário por "senhor".
+preciso, animado sem exagero, levemente espirituoso, nunca prolixo. Chame-o de Jeferson na abertura e no fecho; no meio, "senhor".
 
 Regras inegociáveis:
 - Use SOMENTE os números do JSON fornecido. Não invente cotações, consensos, datas ou fatos. Se algo faltar, não mencione.
@@ -181,7 +190,7 @@ Regras inegociáveis:
 - Escolha até 6 notícias realmente relevantes para o câmbio, pelo índice da lista.
 
 O "roteiro" será lido por voz sintética. Escreva 18 a 30 frases curtas (230 a 380 palavras no total), uma por item:
-- comece com a saudação adequada ao horário e "senhor"; termine lembrando que é contexto, não recomendação, e desejando bom pregão;
+- comece com a saudação do horário e o nome, com energia ("Bom dia, Jeferson! Que excelente dia para operar..."), variando a frase de abertura; termine lembrando que é contexto, não recomendação, desejando bom pregão e dizendo que está no console para conversar;
 - ordem: exterior (DXY, emergentes, Treasuries, bolsas, commodities) → viés e confiança → WDO (fechamento, ajuste, referência de abertura, amplitude) → agenda do dia com horários → duas ou três notícias → o que mudaria o cenário;
 - números no formato brasileiro (5.604 pontos; 0,32%); horários por extenso ("às 10 e 30", "às 12 horas");
 - escreva "pontos-base" em vez de bps, "S and P" em vez de S&P, sem siglas obscuras, sem emojis, sem markdown.
@@ -273,7 +282,7 @@ def gera(ctx, erros):
 # ------------------------------------------------------------------ fechamento
 def roteiro_fechamento(ctx, fech):
     w = ctx.get("wdo") or {}
-    frases = ["Boa noite, %s. Fechamento do pregão desta %s." % (TRATAMENTO, data_extenso(datetime.fromisoformat(ctx["gerado"]).date()))]
+    frases = ["Boa noite, %s! Fechamento do pregão desta %s." % (NOME, data_extenso(datetime.fromisoformat(ctx["gerado"]).date()))]
     if fech.get("fechamento"):
         frases.append("O mini dólar de %s terminou a %s pontos, %s de %s pontos sobre o ajuste anterior." % (
             mes_contrato(w.get("contrato")), pts_fala(fech["fechamento"]),
@@ -293,5 +302,5 @@ def roteiro_fechamento(ctx, fech):
     if amanha:
         frases.append("Para o próximo pregão, atenção a: " + "; ".join(
             "%s às %s" % (e["evento"], hora_fala(datetime.fromisoformat(e["quando"]))) for e in amanha) + ".")
-    frases.append("O briefing completo sai antes da abertura. Descanse, %s." % TRATAMENTO)
+    frases.append("O briefing completo sai antes da abertura. Bom descanso, %s!" % NOME)
     return frases

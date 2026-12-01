@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audição de vozes · J.A.R.V.I.S. Canarinho</title>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../app.css">
+<style>
+  main { display: block; max-width: 980px; }
+  .voz { display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 14px; }
+  .voz h3 { margin: 0; font: 700 22px var(--disp); letter-spacing: .06em; }
+  .voz p { margin: 0; color: var(--txt2); font-size: 14px; line-height: 1.5; }
+  .linha { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+  .linha label { font: 600 12px var(--disp); letter-spacing: .18em; color: var(--mudo); text-transform: uppercase; min-width: 120px; }
+  audio { width: min(420px, 100%); }
+  .codigo { font: 700 13px var(--disp); letter-spacing: .12em; color: #1a1400; background: var(--ouro); padding: 3px 8px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<header class="topo"><div class="marca"><div><h1>J.A.R.V.I.S<span>.</span></h1><small>Audição de vozes</small></div></div>
+  <div class="chips"><a class="chip" href="../">voltar ao painel</a></div></header>
+<main>
+  <section class="painel" style="margin-bottom:18px">
+    <div class="titulo">Escolha a voz do JARVIS</div>
+    <p style="color:var(--txt2);line-height:1.6;margin:0">Cada candidata lê a mesma saudação. Ouça a versão natural e a com efeito "de sistema" (eco curto e coro discreto).
+    Depois diga ao Claude o código, por exemplo <b>"quero a original-A com efeito"</b>. As vozes originais foram criadas do zero no ElevenLabs a partir de uma descrição; nenhuma imita um ator real.</p>
+  </section>
+  <div id="lista"><p class="vazio">Carregando as candidatas…</p></div>
+  <p class="vazio" id="avisos"></p>
+</main>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+fetch('vozes.json?t=' + Date.now()).then(r => r.json()).then(d => {
+  const l = document.getElementById('lista');
+  l.innerHTML = (d.candidatas || []).map(c => `<section class="painel voz">
+    <div class="linha"><span class="codigo">${esc(c.id)}</span><h3>${esc(c.nome)}</h3></div>
+    <p>${esc(c.origem)}${c.sotaque ? ' · sotaque ' + esc(c.sotaque) : ''}. ${esc(c.descricao)}</p>
+    <div class="linha"><label>Natural</label><audio controls preload="none" src="${esc(c.arquivo)}"></audio></div>
+    ${c.arquivo_efeito ? `<div class="linha"><label>Com efeito</label><audio controls preload="none" src="${esc(c.arquivo_efeito)}"></audio></div>` : ''}
+  </section>`).join('') || '<p class="vazio">Nenhuma candidata gerada ainda.</p>';
+  if ((d.erros || []).length) document.getElementById('avisos').textContent = 'Avisos: ' + d.erros.join(' · ');
+}).catch(() => { document.getElementById('lista').innerHTML = '<p class="vazio">A audição ainda não foi gerada.</p>'; });
+</script>
+</body>
+</html>

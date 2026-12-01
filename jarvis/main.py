@@ -272,10 +272,33 @@ def roda(modo):
     return ctx
 
 
+def audicao_vozes():
+    """Cria as vozes candidatas no ElevenLabs e publica docs/vozes/ para o usuário ouvir e escolher."""
+    from . import elevenlabs
+    from .util import DOCS
+    erros = []
+    pasta = os.path.join(DOCS, "vozes")
+    if not elevenlabs.chave():
+        print("ELEVENLABS_API_KEY ausente: cadastre o segredo no GitHub.")
+        return
+    cands = elevenlabs.audicao(pasta, erros)
+    for c in cands:  # versão com o efeito "de sistema", sem gastar créditos
+        orig = os.path.join(pasta, c["arquivo"])
+        fx = orig.replace(".mp3", "-efeito.mp3")
+        import shutil as _sh
+        _sh.copyfile(orig, fx)
+        c["arquivo_efeito"] = os.path.basename(fx) if voz.aplica_efeito(fx, "leve") else None
+    jsave(os.path.join(pasta, "vozes.json"), {"gerado": agora().isoformat(), "candidatas": cands, "erros": erros})
+    print("vozes:", len(cands), "erros:", erros)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="J.A.R.V.I.S. Canarinho")
-    ap.add_argument("--modo", default="auto", choices=["auto", "briefing", "atualizar", "fechamento"])
+    ap.add_argument("--modo", default="auto", choices=["auto", "briefing", "atualizar", "fechamento", "vozes"])
     a = ap.parse_args(argv)
+    if a.modo == "vozes":
+        audicao_vozes()
+        return
     ctx = roda(a.modo)
     nar = ctx.get("narrativa") or {}
     print("[%s] modo=%s cérebro=%s viés=%s erros=%d" % (

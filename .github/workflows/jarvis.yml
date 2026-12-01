@@ -12,7 +12,7 @@ on:
         description: "Modo"
         type: choice
         default: auto
-        options: [auto, briefing, atualizar, fechamento]
+        options: [auto, briefing, atualizar, fechamento, vozes]
 
 permissions:
   contents: write
@@ -28,6 +28,7 @@ jobs:
     env:
       TZ: America/Sao_Paulo
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -35,6 +36,8 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: ffmpeg (efeito de voz)
+        run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
       - name: Gera o briefing
         run: python -m jarvis --modo "${{ inputs.modo || 'auto' }}"
       - name: Publica no painel
