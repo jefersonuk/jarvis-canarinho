@@ -1,0 +1,48 @@
+name: JARVIS Canarinho
+
+on:
+  schedule:
+    - cron: "40 9 * * 1-5"     # 06:40 BRT — briefing com áudio
+    - cron: "40 11 * * 1-5"    # 08:40 BRT — briefing de pré-abertura
+    - cron: "10 12-20 * * 1-5" # 09:10–17:10 BRT — atualização do pregão
+    - cron: "45 21 * * 1-5"    # 18:45 BRT — fechamento e placar
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "Modo"
+        type: choice
+        default: auto
+        options: [auto, briefing, atualizar, fechamento]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: jarvis
+  cancel-in-progress: false
+
+jobs:
+  rodar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: America/Sao_Paulo
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Gera o briefing
+        run: python -m jarvis --modo "${{ inputs.modo || 'auto' }}"
+      - name: Publica no painel
+        run: |
+          git config user.name "jarvis-canarinho[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          if git diff --cached --quiet; then echo "nada mudou"; exit 0; fi
+          git commit -q -m "JARVIS $(date '+%d/%m %H:%M') ${{ inputs.modo || 'auto' }}"
+          for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep 7; done
+          exit 1
