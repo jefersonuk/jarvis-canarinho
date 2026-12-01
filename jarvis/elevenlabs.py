@@ -86,6 +86,18 @@ def sintetiza(frases, voice_id, ajustes=None, modelo=None):
     raise RuntimeError(" | ".join(erros)[:900])
 
 
+def apaga_voz(voice_id, manter):
+    """Apaga uma voz da conta, só se o nome começar com "JARVIS" e não for a voz escolhida."""
+    if not voice_id or voice_id == manter:
+        return "mantida"
+    info = json.loads(_req("GET", "/v1/voices/%s" % voice_id))
+    nome = info.get("name") or ""
+    if not nome.startswith("JARVIS"):
+        return "ignorada (nome %r não é das candidatas)" % nome
+    _req("DELETE", "/v1/voices/%s" % voice_id)
+    return "apagada (%s)" % nome
+
+
 # ------------------------------------------------------------------ audição
 DESCRICOES = [
     ("A", "Voz masculina madura de assistente de inteligência artificial, refinada, calma e precisa, com "

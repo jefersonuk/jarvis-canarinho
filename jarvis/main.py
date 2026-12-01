@@ -292,12 +292,46 @@ def audicao_vozes():
     print("vozes:", len(cands), "erros:", erros)
 
 
+def limpa_vozes():
+    """Apaga da conta ElevenLabs as candidatas da audição que não foram escolhidas."""
+    from . import elevenlabs
+    from .util import DOCS
+    pasta = os.path.join(DOCS, "vozes")
+    dados = jload(os.path.join(pasta, "vozes.json"), {}) or {}
+    escolhida = voz.config().get("voice_id")
+    if not escolhida:
+        print("Nenhuma voz escolhida em jarvis/voz.json; nada apagado.")
+        return
+    ficam, log = [], []
+    for c in dados.get("candidatas", []):
+        if c.get("voice_id") == escolhida:
+            ficam.append(c)
+            continue
+        try:
+            r = elevenlabs.apaga_voz(c.get("voice_id"), escolhida)
+        except Exception as e:  # noqa: BLE001
+            r = "erro: %s" % e
+            ficam.append(c)
+        log.append("%s: %s" % (c.get("id"), r))
+        if r.startswith("apagada"):
+            for k in ("arquivo", "arquivo_efeito"):
+                f = c.get(k) and os.path.join(pasta, c[k])
+                if f and os.path.exists(f):
+                    os.remove(f)
+    dados.update(candidatas=ficam, limpeza={"quando": agora().isoformat(), "resultado": log})
+    jsave(os.path.join(pasta, "vozes.json"), dados)
+    print("limpeza:", "; ".join(log))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="J.A.R.V.I.S. Canarinho")
-    ap.add_argument("--modo", default="auto", choices=["auto", "briefing", "atualizar", "fechamento", "vozes"])
+    ap.add_argument("--modo", default="auto", choices=["auto", "briefing", "atualizar", "fechamento", "vozes", "limpar-vozes"])
     a = ap.parse_args(argv)
     if a.modo == "vozes":
         audicao_vozes()
+        return
+    if a.modo == "limpar-vozes":
+        limpa_vozes()
         return
     ctx = roda(a.modo)
     nar = ctx.get("narrativa") or {}

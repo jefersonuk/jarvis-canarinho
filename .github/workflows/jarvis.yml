@@ -12,7 +12,7 @@ on:
         description: "Modo"
         type: choice
         default: auto
-        options: [auto, briefing, atualizar, fechamento, vozes]
+        options: [auto, briefing, atualizar, fechamento, vozes, limpar-vozes]
 
 permissions:
   contents: write
