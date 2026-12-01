@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>J.A.R.V.I.S. Canarinho · mini dólar</title>
+<meta name="description" content="Briefing diário do mini dólar (WDOFUT): DXY, agenda econômica, notícias e níveis, com resumo em áudio.">
+<meta name="theme-color" content="#04090f">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-512.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="boot" id="boot"><pre id="bootTxt"></pre></div>
+
+<header class="topo">
+  <div class="marca">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="none" stroke="#19d68a" stroke-width="2"/><circle cx="20" cy="20" r="11" fill="none" stroke="#ffd400" stroke-width="2" stroke-dasharray="5 3"/><circle cx="20" cy="20" r="5" fill="#46b4ff"/></svg>
+    <div><h1>J.A.R.V.I.S<span>.</span></h1><small>Canarinho · mesa do mini dólar</small></div>
+  </div>
+  <div class="chips">
+    <span class="chip"><i class="ponto" id="pontoStatus"></i><span id="statusPregao">conectando</span></span>
+    <span class="chip" id="chipCerebro">cérebro <b>—</b></span>
+    <span class="chip">atualizado <b id="atualizado">—</b></span>
+    <span class="relogio num" id="relogio">--:--:--</span>
+  </div>
+</header>
+
+<main>
+  <!-- núcleo + diagnóstico -->
+  <section class="painel c5 nucleo" aria-label="Briefing em áudio">
+    <div class="reator" id="reator" role="button" tabindex="0" aria-label="Tocar o briefing">
+      <svg viewBox="0 0 400 400" id="reatorSvg"></svg>
+    </div>
+    <div class="legenda" aria-live="polite"><div class="agora" id="legAgora">Toque no núcleo para ouvir o briefing.</div><div class="depois" id="legDepois"></div></div>
+    <div class="player">
+      <button class="btn primario" id="btnPlay">▶ ouvir</button>
+      <button class="btn" id="btnVel" title="Velocidade">1×</button>
+      <div class="barra" id="barra"><i id="barraFill"></i></div>
+      <span class="tempo num" id="tempo">0:00</span>
+      <button class="btn" id="btnFech" hidden>fechamento</button>
+    </div>
+  </section>
+
+  <section class="painel c7" aria-label="Diagnóstico do dia">
+    <div class="titulo">Diagnóstico do dia <small id="dataExtenso"></small></div>
+    <h2 class="manchete" id="manchete">Carregando…</h2>
+    <span class="selo" id="selo">—</span>
+    <div class="kpis" id="kpis"></div>
+    <div class="leituras">
+      <div><h4>Exterior</h4><p id="leituraGlobal">—</p></div>
+      <div><h4>Brasil</h4><p id="leituraLocal">—</p></div>
+    </div>
+    <div class="cenarios" id="cenarios"></div>
+  </section>
+
+  <!-- WDO + exterior -->
+  <section class="painel c5" aria-label="Mini dólar">
+    <div class="titulo">WDO · <span id="wdoContrato">—</span> <small id="wdoCarimbo"></small></div>
+    <div class="wdo-topo"><span class="preco num" id="wdoPreco">—</span><span class="var num" id="wdoVar"></span></div>
+    <div class="wdo-grade" id="wdoGrade"></div>
+    <div class="regua" id="regua"></div>
+  </section>
+
+  <section class="painel c7" aria-label="Exterior">
+    <div class="titulo">Exterior · desde o fechamento da B3 <small id="refB3"></small></div>
+    <div class="tiles" id="tiles"></div>
+    <div class="bloco"><h4>Brasil</h4><div class="tiles" id="tilesLocal"></div></div>
+  </section>
+
+  <!-- fatores + agenda -->
+  <section class="painel c5" aria-label="Fatores do viés">
+    <div class="titulo">Fatores do viés <small>positivo = pressão de alta no dólar</small></div>
+    <div id="fatores"></div>
+    <div class="bloco"><h4>Regime do dólar</h4><div id="regime"></div></div>
+  </section>
+
+  <section class="painel c7" aria-label="Agenda econômica">
+    <div class="titulo">Agenda econômica <small>horário de Brasília</small></div>
+    <ul class="agenda" id="agenda"></ul>
+  </section>
+
+  <!-- notícias + placar -->
+  <section class="painel c7" aria-label="Notícias">
+    <div class="titulo">O que mexe com o câmbio <small id="notInfo"></small></div>
+    <div class="noticias" id="noticias"></div>
+  </section>
+
+  <section class="painel c5" aria-label="Placar e calibração">
+    <div class="titulo">Placar do JARVIS</div>
+    <div class="placar"><div class="anel" id="anel"></div><div id="placarTxt"></div></div>
+    <div class="bloco"><h4>Calibração do sinal</h4><div id="calib"></div></div>
+    <div class="bloco disperso"><h4>Sinal × abertura <small style="color:var(--mudo);letter-spacing:.08em">cada ponto é um pregão</small></h4><div id="disperso"></div></div>
+  </section>
+</main>
+
+<footer class="rodape" id="rodape"></footer>
+
+<button class="fab" id="fab" aria-label="Falar com o JARVIS" title="Falar com o JARVIS (tecla J)">
+  <svg viewBox="0 0 24 24" width="26" height="26" fill="#1a1400"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"/></svg>
+</button>
+<div class="console" id="console" role="dialog" aria-label="Conversa com o JARVIS">
+  <header>J.A.R.V.I.S · COMANDO</header>
+  <div class="msgs" id="msgs"></div>
+  <div class="sugestoes" id="sugestoes"></div>
+  <form id="formCmd"><input id="cmd" placeholder="Pergunte: qual o ajuste? próximo evento?" autocomplete="off"><button class="btn" type="button" id="btnMic">🎙</button><button class="btn primario">ok</button></form>
+</div>
+
+<audio id="audio" preload="metadata"></audio>
+<script src="graficos.js"></script>
+<script src="app.js"></script>
+<script src="jarvis.js"></script>
+</body>
+</html>

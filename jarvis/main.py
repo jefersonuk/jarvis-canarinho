@@ -1,0 +1,284 @@
+"""Orquestra o JARVIS: briefing (manhã), atualizar (durante o pregão) e fechamento (noite).
+
+Uso: python -m jarvis [--modo auto|briefing|atualizar|fechamento]
+"""
+import argparse
+import os
+import statistics
+from datetime import datetime, timedelta
+
+from . import agenda, mercado, narrativa, noticias, voz
+from .util import (BRT, DADOS, agora, data_extenso, dia_util, feriado, jload, jsave,
+                   ultimo_util_mes, util_anterior, util_seguinte)
+
+BRIEFING = os.path.join(DADOS, "briefing.json")
+HIST = os.path.join(DADOS, "historico.json")
+
+
+def modo_auto(t):
+    m = t.hour * 60 + t.minute
+    return "briefing" if m < 9 * 60 else ("atualizar" if m < 18 * 60 + 30 else "fechamento")
+
+
+def ultimo_pregao_ate(d):
+    while not dia_util(d):
+        d -= timedelta(days=1)
+    return d
+
+
+# ------------------------------------------------------------------ WDO e histórico
+def processa_wdo(wdo, hist):
+    """Guarda a sessão no histórico e devolve fechamento/ajuste do pregão anterior.
+
+    Antes das 9h (ou em dia sem pregão) a B3 ainda mostra o pregão anterior; o campo
+    "ajuste anterior" só é certo durante o pregão. Fora dele, compara com o que já vimos.
+    """
+    h = hist.setdefault("wdo", {})
+    c = datetime.strptime(wdo["carimbo"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=BRT)
+    em_sessao = dia_util(c.date()) and c.hour >= 9
+    if em_sessao:
+        sessao = c.date()
+    else:
+        sessao = util_anterior(c.date()) if dia_util(c.date()) else ultimo_pregao_ate(c.date())
+    s_iso = sessao.isoformat()
+    reg = h.setdefault(s_iso, {})
+    if wdo.get("ultimo"):
+        reg.update({k: wdo.get(k) for k in ("contrato", "abertura", "maxima", "minima", "ultimo", "medio", "volume")})
+        reg["capturado"] = wdo["carimbo"]
+    aj = wdo.get("ajuste_anterior")
+    if em_sessao and c.hour < 18:
+        reg["ajuste_ref"] = aj
+        ant = h.setdefault(util_anterior(sessao).isoformat(), {})
+        ant["ajuste"], ant["ajuste_status"] = aj, "oficial"
+    elif not em_sessao and aj:
+        ref = reg.get("ajuste_ref")
+        if ref is not None and abs(ref - aj) > 1e-6:
+            reg["ajuste"], reg["ajuste_status"] = aj, "oficial"
+        elif ref is None and reg.get("ajuste_status") != "oficial":
+            reg["ajuste"], reg["ajuste_status"] = aj, "a confirmar"
+        elif reg.get("ajuste_status") != "oficial":
+            reg["ajuste_status"] = "pendente"
+    for k in sorted(h)[:-400]:
+        del h[k]
+    ontem = util_anterior(sessao).isoformat() if em_sessao else s_iso
+    r = h.get(ontem) or {}
+    out = dict(wdo)
+    out.update({"sessao": s_iso if em_sessao else None, "sessao_anterior": ontem,
+                "fechamento_ontem": r.get("ultimo"), "ajuste_ontem": r.get("ajuste"),
+                "ajuste_status": r.get("ajuste_status"), "maxima_ontem": r.get("maxima"),
+                "minima_ontem": r.get("minima"), "abertura_ontem": r.get("abertura"),
+                "em_sessao": em_sessao, "em_curso": em_sessao and c.hour < 18, "pre_abertura": not em_sessao})
+    if em_sessao:  # durante o pregão o ajuste anterior é certo
+        out["ajuste_ontem"], out["ajuste_status"] = aj, "oficial"
+    return out
+
+
+def amplitude(hist, amp_brl, preco):
+    sess = [v for k, v in sorted((hist.get("wdo") or {}).items()) if v.get("maxima") and v.get("minima")][-15:]
+    if len(sess) >= 10:
+        amps = [v["maxima"] - v["minima"] for v in sess]
+        return {"pts": statistics.mean(amps), "mediana_pts": statistics.median(amps), "n": len(amps), "fonte": "WDO"}
+    if amp_brl and preco:
+        return {"pts": preco * amp_brl["media_pct"] / 100, "mediana_pts": preco * amp_brl["mediana_pct"] / 100,
+                "n": amp_brl["n"], "fonte": "USD/BRL 9h-18h"}
+    return None
+
+
+def niveis(w, amp, ptax):
+    base = w.get("ajuste_ontem") or w.get("ajuste_anterior") or w.get("fechamento_ontem")
+    if not base:
+        return []
+    lv = [("Ajuste", base, "ajuste")]
+    if amp and amp.get("pts"):
+        a = amp["pts"]
+        lv += [("+1 amplitude", base + a, "amp"), ("+½ amplitude", base + a / 2, "amp"),
+               ("−½ amplitude", base - a / 2, "amp"), ("−1 amplitude", base - a, "amp")]
+    for nome, k, tipo in (("Fechamento anterior", "fechamento_ontem", "fech"), ("Máxima anterior", "maxima_ontem", "ext"),
+                          ("Mínima anterior", "minima_ontem", "ext"), ("Abertura estimada", "abertura_estimada", "est"),
+                          ("Limite de alta", "limite_alto", "lim"), ("Limite de baixa", "limite_baixo", "lim")):
+        if w.get(k):
+            lv.append((nome, w[k], tipo))
+    if ptax and ptax.get("venda"):
+        lv.append(("PTAX ×1000 · %s/%s" % (ptax["data"][8:10], ptax["data"][5:7]), ptax["venda"] * 1000, "ptax"))
+    return [{"nome": n, "preco": round(p, 1), "tipo": tp} for n, p, tp in sorted(lv, key=lambda x: -x[1])]
+
+
+def alertas(hoje, ctx):
+    al = []
+    if dia_util(hoje):
+        if hoje == ultimo_util_mes(hoje):
+            al.append("Último dia útil do mês: PTAX de fim de mês define a liquidação do WDO vigente")
+        elif 0 <= (ultimo_util_mes(hoje) - hoje).days <= 6:
+            al.append("Semana de rolagem: a liquidez migra para o próximo vencimento")
+        primeiro = hoje.replace(day=1)
+        while not dia_util(primeiro):
+            primeiro += timedelta(days=1)
+        if hoje == primeiro:
+            al.append("Primeiro dia útil do mês: vencimento do contrato anterior; confira o contrato vigente")
+    altos = [e for e in ctx["agenda"] if e["quando"][:10] == hoje.isoformat() and e["importancia"] == "alta"]
+    if len(altos) >= 3:
+        al.append("Agenda carregada: %d eventos de alta importância hoje" % len(altos))
+    feri = [e for e in ctx["agenda"] if "Feriado" in e["evento"] and e["quando"][:10] == hoje.isoformat()]
+    for e in feri:
+        al.append("%s %s: liquidez menor lá fora" % (e["bandeira"], e["evento"]))
+    rg = ctx.get("regime") or {}
+    if rg.get("vol_percentil", 0) >= 80:
+        al.append("Volatilidade do real no percentil %d do ano: ajuste o tamanho" % rg["vol_percentil"])
+    v = ctx.get("vies") or {}
+    if v and v.get("direcao") != "neutro" and v.get("concordancia", 1) < 0.5:
+        al.append("Fatores do exterior divergem entre si: sinal menos confiável")
+    return al
+
+
+def placar_resumo(hist):
+    pl = hist.get("placar") or []
+    validos = [p for p in pl if p.get("resultado") in ("acerto", "erro")]
+    ac = sum(1 for p in validos if p["resultado"] == "acerto")
+    seq, tipo = 0, None
+    for p in reversed(validos):
+        if tipo is None:
+            tipo = p["resultado"]
+        if p["resultado"] != tipo:
+            break
+        seq += 1
+    return {"acertos": ac, "n": len(validos), "taxa": ac / len(validos) if validos else None,
+            "sequencia": seq, "tipo_sequencia": tipo, "entradas": pl[-30:]}
+
+
+def registra_fechamento(hist, ctx, hoje):
+    w, v = ctx.get("wdo") or {}, ctx.get("vies") or {}
+    ref = w.get("ajuste_anterior")  # durante/apos o pregão = ajuste do dia anterior
+    fech = w.get("ultimo")
+    if not (dia_util(hoje) and fech and ref):
+        return None
+    mov = fech - ref
+    if not v:
+        res = None
+    elif v["direcao"] == "neutro":
+        res = "neutro"
+    else:
+        res = "acerto" if (mov > 0) == (v["score"] > 0) and abs(mov) > 0.5 else "erro"
+    entrada = {"data": hoje.isoformat(), "score": v.get("score"), "direcao": v.get("direcao"),
+               "forca": v.get("forca"), "confianca": v.get("confianca"), "ajuste_ref": ref,
+               "abertura": w.get("abertura"), "fechamento": fech, "maxima": w.get("maxima"),
+               "minima": w.get("minima"), "mov": round(mov, 1), "mov_pct": round(mov / ref * 100, 3),
+               "resultado": res}
+    pl = [p for p in hist.setdefault("placar", []) if p["data"] != entrada["data"]]
+    pl.append(entrada)
+    hist["placar"] = pl[-250:]
+    return entrada
+
+
+# ------------------------------------------------------------------ principal
+def roda(modo):
+    t = agora()
+    hoje = t.date()
+    if modo == "auto":
+        modo = modo_auto(t)
+    erros = []
+    anterior = jload(BRIEFING, {}) or {}
+    mesmo_dia = anterior.get("data") == hoje.isoformat()
+    if modo in ("atualizar", "fechamento") and not (mesmo_dia and anterior.get("narrativa")):
+        modo_texto = "briefing"  # ainda não houve briefing hoje: gera o completo
+    else:
+        modo_texto = modo
+    ref_b3 = ultimo_pregao_ate(util_anterior(hoje) if dia_util(hoje) else hoje)
+    ref_b3 = datetime(ref_b3.year, ref_b3.month, ref_b3.day, 18, 0, tzinfo=BRT)
+    proximo = hoje if dia_util(hoje) else util_seguinte(hoje)
+    amanha = util_seguinte(hoje)
+
+    series = mercado.coleta_yahoo(erros)
+    ativos = {k: mercado.resumo_ativo(s, ref_b3) for k, s in series.items() if s["mostrar"]}
+    hist = jload(HIST, {"wdo": {}, "placar": []})
+    hm = max(6 * 60, min(8 * 60 + 55, t.hour * 60 + t.minute)) if modo_texto == "briefing" else 8 * 60 + 45
+    balde = "0645" if hm < 8 * 60 else "0845"
+    hora_sinal = (6, 45) if balde == "0645" else (8, 45)
+    guard = hist.setdefault("calib", {}).setdefault(balde, {})
+    for l in mercado.linhas_calibracao(series, hoje, hora_sinal):
+        guard[l["data"]] = l
+    for k in sorted(guard)[:-250]:
+        del guard[k]
+    calib = mercado.calibra([guard[k] for k in sorted(guard)])
+    if calib:
+        calib["hora_sinal"] = "%02d:%02d" % hora_sinal
+    reg = mercado.regime(series)
+    amp_brl = mercado.amplitude_b3(series, hoje)
+    if modo_texto == "briefing" or not anterior.get("vies"):
+        vies = mercado.vies(series, ref_b3, t, calib)
+    else:
+        vies = anterior["vies"]
+
+    local, wdo = {}, {}
+    try:
+        wdo = processa_wdo(mercado.coleta_wdo(), hist)
+    except Exception as e:  # noqa: BLE001
+        erros.append("B3 WDO: %s" % e)
+    for chave, fn in (("win", mercado.coleta_win), ("di", lambda: mercado.coleta_di(hoje)),
+                      ("ptax", lambda: mercado.coleta_ptax(hoje))):
+        try:
+            local[chave] = fn()
+        except Exception as e:  # noqa: BLE001
+            erros.append("%s: %s" % (chave.upper(), e))
+    amp = amplitude(hist, amp_brl, wdo.get("fechamento_ontem") or wdo.get("ultimo"))
+    if wdo and vies and wdo.get("fechamento_ontem") and wdo.get("pre_abertura"):
+        wdo["abertura_estimada"] = round(wdo["fechamento_ontem"] * (1 + vies["gap_estimado_pct"] / 100) * 2) / 2
+    elif mesmo_dia and (anterior.get("wdo") or {}).get("abertura_estimada"):
+        wdo["abertura_estimada"] = anterior["wdo"]["abertura_estimada"]
+
+    ev = agenda.monta(hoje, amanha, erros)
+    desde = noticias.janela(t, ref_b3)
+    nots = noticias.coleta(desde, t, erros)
+
+    ctx = {"gerado": t.isoformat(), "data": hoje.isoformat(), "data_extenso": data_extenso(hoje),
+           "modo": modo, "feriado": feriado(hoje) if hoje.weekday() < 5 else ("fim de semana" if hoje.weekday() >= 5 else None),
+           "proximo_pregao": proximo.isoformat(), "ref_b3": ref_b3.isoformat(),
+           "ativos": ativos, "vies": vies, "calib": calib, "regime": reg, "wdo": wdo, "amplitude": amp,
+           "local": local, "agenda": ev, "noticias": nots}
+    ctx["niveis"] = niveis(wdo, amp, local.get("ptax"))
+    ctx["atencao"] = alertas(hoje, ctx)
+
+    # narrativa e voz
+    if modo_texto == "briefing":
+        nar = narrativa.gera(ctx, erros)
+        ctx["narrativa"] = nar
+        ctx["audio"] = voz.gera(nar["roteiro"], "briefing-%s" % hoje.isoformat(), erros)
+        # resumos de notícias feitos pelo Claude já foram gravados em ctx["noticias"]
+    else:
+        ctx["narrativa"] = anterior.get("narrativa")
+        ctx["audio"] = anterior.get("audio")
+        resumos = {n["link"]: n for n in anterior.get("noticias") or [] if n.get("resumo")}
+        for n in nots:
+            if n["link"] in resumos:
+                n.update({k: resumos[n["link"]][k] for k in ("resumo", "efeito", "destaque") if k in resumos[n["link"]]})
+    if modo == "fechamento":
+        ent = registra_fechamento(hist, ctx, hoje)
+        ctx["placar"] = placar_resumo(hist)
+        if ent:
+            fr = narrativa.roteiro_fechamento(ctx, ent)
+            ctx["fechamento"] = {"entrada": ent, "roteiro": fr,
+                                 "audio": voz.gera(fr, "fechamento-%s" % hoje.isoformat(), erros)}
+    else:
+        ctx["placar"] = placar_resumo(hist)
+        if mesmo_dia and anterior.get("fechamento"):
+            ctx["fechamento"] = anterior["fechamento"]
+    ctx["wdo_sessoes"] = [{"data": k, **{kk: v.get(kk) for kk in ("abertura", "maxima", "minima", "ultimo", "ajuste")}}
+                          for k, v in sorted((hist.get("wdo") or {}).items())[-30:]]
+    ctx["erros"] = erros
+    ctx["atualizado"] = agora().isoformat()
+    jsave(BRIEFING, ctx)
+    jsave(HIST, hist)
+    if modo_texto == "briefing" or modo == "fechamento":
+        jsave(os.path.join(DADOS, "arquivo", "%s-%s.json" % (hoje.isoformat(), modo)), ctx)
+    return ctx
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="J.A.R.V.I.S. Canarinho")
+    ap.add_argument("--modo", default="auto", choices=["auto", "briefing", "atualizar", "fechamento"])
+    a = ap.parse_args(argv)
+    ctx = roda(a.modo)
+    nar = ctx.get("narrativa") or {}
+    print("[%s] modo=%s cérebro=%s viés=%s erros=%d" % (
+        ctx["atualizado"], ctx["modo"], nar.get("cerebro"), (ctx.get("vies") or {}).get("score"), len(ctx["erros"])))
+    for e in ctx["erros"]:
+        print("  aviso:", e)
