@@ -30,8 +30,11 @@ def ultimo_pregao_ate(d):
 def processa_wdo(wdo, hist):
     """Guarda a sessão no histórico e devolve fechamento/ajuste do pregão anterior.
 
-    Antes das 9h (ou em dia sem pregão) a B3 ainda mostra o pregão anterior; o campo
-    "ajuste anterior" só é certo durante o pregão. Fora dele, compara com o que já vimos.
+    Como a B3 se comporta (visto em 01-02/12/2026): os limites de oscilação são centrados no ajuste do
+    pregão anterior ao pregão a que se referem, e o campo "ajuste anterior" muda À TARDE, durante o
+    próprio pregão, para o ajuste do dia assim que ele é calculado (~16h). Então:
+    campo ≈ centro dos limites → é o ajuste do pregão anterior; campo ≠ centro → é o ajuste do pregão
+    dos limites, e o ajuste anterior é o centro.
     """
     h = hist.setdefault("wdo", {})
     c = datetime.strptime(wdo["carimbo"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=BRT)
@@ -46,46 +49,45 @@ def processa_wdo(wdo, hist):
     if wdo.get("ultimo"):
         reg.update({k: wdo.get(k) for k in ("contrato", "abertura", "maxima", "minima", "ultimo", "medio", "volume")})
         reg["capturado"] = wdo["carimbo"]
-    aj = wdo.get("ajuste_anterior")
-    if em_sessao:
-        reg["ajuste_ref"] = aj
-        ant = h.setdefault(util_anterior(sessao).isoformat(), {})
-        ant["ajuste"], ant["ajuste_status"] = aj, "oficial"
-    elif fechada and aj:
-        # depois das 18h a B3 ainda mostra o ajuste de ontem; quando virar, é o ajuste de hoje
-        ref = reg.setdefault("ajuste_ref", aj)
-        if abs(ref - aj) > 1e-6:
-            reg["ajuste"], reg["ajuste_status"] = aj, "oficial"
-        elif reg.get("ajuste_status") != "oficial":
-            reg["ajuste_status"] = "pendente"
-        ant = h.setdefault(util_anterior(sessao).isoformat(), {})
-        if ant.get("ajuste_status") != "oficial":
-            ant["ajuste"], ant["ajuste_status"] = ref, "oficial"
-    elif not em_sessao and aj:
-        ref = reg.get("ajuste_ref")
-        if ref is not None and abs(ref - aj) > 1e-6:
-            reg["ajuste"], reg["ajuste_status"] = aj, "oficial"
-        elif ref is None and reg.get("ajuste_status") != "oficial":
-            reg["ajuste"], reg["ajuste_status"] = aj, "a confirmar"
-        elif reg.get("ajuste_status") != "oficial":
-            reg["ajuste_status"] = "pendente"
+    aj, la, lb = wdo.get("ajuste_anterior"), wdo.get("limite_alto"), wdo.get("limite_baixo")
+    centro = (la + lb) / 2 if (la and lb) else None
+    # a que pregão os limites se referem
+    if em_sessao or (dia_util(c.date()) and c.hour < 9):
+        s_lim = c.date()
+    elif fechada:
+        rolou = centro is not None and reg.get("centro_lim") and abs(centro - reg["centro_lim"]) > 1
+        s_lim = util_seguinte(c.date()) if rolou else c.date()
+    else:
+        s_lim = util_seguinte(c.date())
+    if em_sessao and centro is not None:
+        reg.setdefault("centro_lim", centro)
+    if aj and centro is not None:
+        if abs(aj - centro) <= 3:     # campo = ajuste do pregão anterior ao dos limites
+            alvo_aj = util_anterior(s_lim)
+        else:                         # campo = ajuste do próprio pregão dos limites (já calculado)
+            alvo_aj = s_lim
+            ant = h.setdefault(util_anterior(s_lim).isoformat(), {})
+            if ant.get("ajuste_status") != "oficial":
+                ant["ajuste"], ant["ajuste_status"] = round(centro, 3), "aprox. (centro dos limites)"
+        r_aj = h.setdefault(alvo_aj.isoformat(), {})
+        r_aj["ajuste"], r_aj["ajuste_status"] = aj, "oficial"
     for k in sorted(h)[:-400]:
         del h[k]
-    ontem = util_anterior(sessao).isoformat() if em_sessao else s_iso  # fechado: o pregão anterior é o de hoje
+    ontem = util_anterior(sessao).isoformat() if em_sessao else s_iso
     r = h.get(ontem) or {}
+    hoje_reg = h.get(s_iso) or {}
     out = dict(wdo)
     out.update({"sessao": s_iso if em_sessao else None, "sessao_anterior": ontem,
                 "fechamento_ontem": r.get("ultimo"), "ajuste_ontem": r.get("ajuste"),
-                "ajuste_status": r.get("ajuste_status"), "maxima_ontem": r.get("maxima"),
+                "ajuste_status": r.get("ajuste_status") or "pendente", "maxima_ontem": r.get("maxima"),
                 "minima_ontem": r.get("minima"), "abertura_ontem": r.get("abertura"),
                 "em_sessao": em_sessao, "em_curso": em_sessao, "pre_abertura": not em_sessao, "fechado_hoje": fechada,
-                "ajuste_usado_hoje": reg.get("ajuste_ref") if fechada else None})
-    if em_sessao:  # durante o pregão o ajuste anterior é certo
-        out["ajuste_ontem"], out["ajuste_status"] = aj, "oficial"
-    elif fechada and not r.get("ajuste"):
+                # referência do dia em curso (ou do que fechou): o ajuste do pregão anterior a ele
+                "ajuste_ref_sessao": (h.get(util_anterior(sessao).isoformat()) or {}).get("ajuste"),
+                "ajuste_do_dia": hoje_reg.get("ajuste") if (em_sessao or fechada) else None})
+    if not out["ajuste_ontem"]:
         out["ajuste_status"] = "pendente"
-    if out.get("ajuste_status") == "pendente":
-        out["ajuste_ontem"] = None  # o campo da B3 ainda mostra o ajuste do pregão anterior
+    out["ajuste_usado_hoje"] = out["ajuste_ref_sessao"] if fechada else None
     return out
 
 
@@ -174,7 +176,7 @@ def placar_resumo(hist):
 
 def registra_fechamento(hist, ctx, hoje):
     w, v = ctx.get("wdo") or {}, ctx.get("vies") or {}
-    ref = w.get("ajuste_anterior")  # durante/apos o pregão = ajuste do dia anterior
+    ref = w.get("ajuste_ref_sessao") or w.get("ajuste_anterior")  # ajuste do pregão anterior ao de hoje
     fech = w.get("ultimo")
     if not (dia_util(hoje) and fech and ref):
         return None

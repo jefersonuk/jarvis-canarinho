@@ -73,7 +73,7 @@ function diagnostico() {
   if (w.pre_abertura !== false && w.abertura_estimada) kp.push(['Abertura estimada', pts(w.abertura_estimada), `gap ${fmt(v.gap_estimado_pct, 2, true)}% · acerto ${c.acerto_gap != null ? Math.round(c.acerto_gap * 100) + '%' : '—'}` + (w.abertura_offshore ? ` · offshore ${pts(w.abertura_offshore)}` : '')]);
   else if (w.ultimo) kp.push(['WDO agora', pts(w.ultimo), `${fmt(w.ultimo - (w.ajuste_anterior || w.ultimo), 1, true)} pts vs ajuste`]);
   const dataSess = w.sessao_anterior ? w.sessao_anterior.split('-').reverse().slice(0, 2).join('/') : '';
-  if (!w.ajuste_ontem && w.ajuste_status === 'pendente') kp.push([w.fechado_hoje ? 'Ajuste de hoje' : 'Ajuste anterior', 'pendente', 'B3 mostra na abertura · anterior ' + pts(w.ajuste_usado_hoje || w.ajuste_anterior)]);
+  if (!w.ajuste_ontem && w.ajuste_status === 'pendente') kp.push([w.fechado_hoje ? 'Ajuste de hoje' : 'Ajuste anterior', 'pendente', 'B3 publica por volta das 16h · anterior ' + pts(w.ajuste_ref_sessao || w.ajuste_anterior)]);
   else kp.push([w.fechado_hoje ? 'Ajuste de hoje' : 'Ajuste anterior', pts(w.ajuste_ontem ?? w.ajuste_anterior), (w.ajuste_status === 'oficial' || !w.ajuste_status ? 'B3' : 'B3 · ' + w.ajuste_status) + (dataSess ? ' · ' + dataSess : '')]);
   kp.push([w.fechado_hoje ? 'Fechamento de hoje' : 'Fechamento anterior', pts(w.fechamento_ontem), w.fechado_hoje ? 'máx ' + pts(w.maxima_ontem) + ' · mín ' + pts(w.minima_ontem) : dataSess]);
   kp.push(['Amplitude típica', a.pts ? fmt(a.pts, 0) + ' pts' : '—', a.fonte ? `${a.n} pregões · ${a.fonte}` : '']);
@@ -87,7 +87,7 @@ function wdo() {
   const w = D.wdo || {};
   $('wdoContrato').textContent = w.contrato || '—';
   $('wdoCarimbo').textContent = w.carimbo ? 'B3 ' + w.carimbo.slice(11, 16) + ' · atraso até 15 min' : '';
-  const ref = w.fechado_hoje ? (w.ajuste_usado_hoje || w.ajuste_anterior) : w.ajuste_anterior, ult = w.em_sessao ? w.ultimo : (w.fechamento_ontem || w.ultimo);
+  const ref = w.ajuste_ref_sessao || w.ajuste_anterior, ult = w.em_sessao ? w.ultimo : (w.fechamento_ontem || w.ultimo);
   $('wdoPreco').textContent = pts(ult);
   const dv = ult && ref ? ult - ref : null;
   $('wdoVar').innerHTML = dv == null ? '' : `<span class="${dv >= 0 ? 'alta' : 'baixa'}">${fmt(dv, 1, true)} pts (${fmt(dv / ref * 100, 2, true)}%)</span> <span style="color:var(--mudo);font-size:13px">vs ajuste ${pts(ref)}</span>`;
