@@ -137,6 +137,11 @@ def por_regras(ctx):
     if w.get("abertura_estimada"):
         frases.append("Pelo exterior, a referência de abertura fica perto de %s pontos%s." % (
             pts_fala(w["abertura_estimada"]), ", e ela será recalculada de madrugada" if vespera else ""))
+    if w.get("abertura_offshore") and abs((w.get("offshore_pct") or 0)) >= 0.1:
+        frases.append("Já o dólar à vista negociado lá fora %s %s desde as 18 horas, o que aponta abertura perto de %s pontos; quando as duas referências divergem, o real está andando por conta própria." % (
+            "sobe" if w["offshore_pct"] > 0 else "cai", pct_fala(w["offshore_pct"]), pts_fala(w["abertura_offshore"])))
+    if not vespera and w.get("ajuste_status") == "pendente":
+        frases.append("O ajuste do último pregão só aparece na B3 com a abertura; até lá, a referência é o fechamento.")
     amp = ctx.get("amplitude") or {}
     if amp.get("pts"):
         frases.append("A amplitude típica do pregão tem sido de uns %s pontos." % pts_fala(amp["pts"]))

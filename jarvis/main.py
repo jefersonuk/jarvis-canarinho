@@ -84,6 +84,8 @@ def processa_wdo(wdo, hist):
         out["ajuste_ontem"], out["ajuste_status"] = aj, "oficial"
     elif fechada and not r.get("ajuste"):
         out["ajuste_status"] = "pendente"
+    if out.get("ajuste_status") == "pendente":
+        out["ajuste_ontem"] = None  # o campo da B3 ainda mostra o ajuste do pregão anterior
     return out
 
 
@@ -101,20 +103,24 @@ def amplitude(hist, amp_brl, preco):
 def niveis(w, amp, ptax):
     if w.get("ajuste_ontem"):
         base, rotulo = w["ajuste_ontem"], "Ajuste"
-    elif w.get("fechado_hoje") and w.get("fechamento_ontem"):
+    elif w.get("ajuste_status") == "pendente" and w.get("fechamento_ontem"):
         base, rotulo = w["fechamento_ontem"], "Fechamento (ajuste pendente)"
     else:
         base, rotulo = w.get("ajuste_anterior") or w.get("fechamento_ontem"), "Ajuste"
     if not base:
         return []
     lv = [(rotulo, base, "ajuste")]
-    if w.get("fechado_hoje") and w.get("ajuste_usado_hoje"):
-        lv.append(("Ajuste anterior (usado hoje)", w["ajuste_usado_hoje"], "ext"))
+    ref = w.get("ajuste_usado_hoje") or (w.get("ajuste_anterior") if w.get("ajuste_status") == "pendente" else None)
+    if ref:
+        lv.append(("Ajuste anterior ao último pregão", ref, "ext"))
+    if w.get("abertura_offshore"):
+        lv.append(("Abertura pelo offshore", w["abertura_offshore"], "est"))
     if amp and amp.get("pts"):
         a = amp["pts"]
         lv += [("+1 amplitude", base + a, "amp"), ("+½ amplitude", base + a / 2, "amp"),
                ("−½ amplitude", base - a / 2, "amp"), ("−1 amplitude", base - a, "amp")]
-    for nome, k, tipo in (("Fechamento anterior", "fechamento_ontem" if not w.get("fechado_hoje") else "_nada", "fech"), ("Máxima anterior", "maxima_ontem", "ext"),
+    pend = w.get("fechado_hoje") or w.get("ajuste_status") == "pendente"
+    for nome, k, tipo in (("Fechamento anterior", "fechamento_ontem" if not pend else "_nada", "fech"), ("Máxima anterior", "maxima_ontem", "ext"),
                           ("Mínima anterior", "minima_ontem", "ext"), ("Abertura estimada", "abertura_estimada", "est"),
                           ("Limite de alta", "limite_alto", "lim"), ("Limite de baixa", "limite_baixo", "lim")):
         if w.get(k):
@@ -247,6 +253,13 @@ def roda(modo):
         wdo["abertura_estimada"] = round(wdo["fechamento_ontem"] * (1 + vies["gap_estimado_pct"] / 100) * 2) / 2
     elif mesmo_pregao and (anterior.get("wdo") or {}).get("abertura_estimada"):
         wdo["abertura_estimada"] = anterior["wdo"]["abertura_estimada"]
+    brl = series.get("brl")
+    if wdo.get("pre_abertura") and wdo.get("fechamento_ontem") and brl and brl["intra"]:
+        recente = t.timestamp() - brl["intra"][-1][0] < 45 * 60
+        mov = (ativos.get("brl") or {}).get("desde_b3")
+        if recente and mov is not None:
+            wdo["offshore_pct"] = round(mov, 3)
+            wdo["abertura_offshore"] = round(wdo["fechamento_ontem"] * (1 + mov / 100) * 2) / 2
 
     dias_agenda = [hoje, alvo] if vespera else [hoje, util_seguinte(hoje)]
     ev = agenda.monta(dias_agenda, erros)

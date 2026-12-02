@@ -70,10 +70,10 @@ function diagnostico() {
   $('selo').className = 'selo ' + dir;
   $('selo').innerHTML = `Viés ${ROTULO_DIR[dir]}${v.forca && v.forca !== 'neutro' ? ' ' + v.forca : ''} · ${v.score > 0 ? '+' : ''}${v.score ?? '—'} · confiança ${esc(v.confianca || '—')}`;
   const kp = [];
-  if (w.pre_abertura !== false && w.abertura_estimada) kp.push(['Abertura estimada', pts(w.abertura_estimada), `gap ${fmt(v.gap_estimado_pct, 2, true)}% · acerto ${c.acerto_gap != null ? Math.round(c.acerto_gap * 100) + '%' : '—'}`]);
+  if (w.pre_abertura !== false && w.abertura_estimada) kp.push(['Abertura estimada', pts(w.abertura_estimada), `gap ${fmt(v.gap_estimado_pct, 2, true)}% · acerto ${c.acerto_gap != null ? Math.round(c.acerto_gap * 100) + '%' : '—'}` + (w.abertura_offshore ? ` · offshore ${pts(w.abertura_offshore)}` : '')]);
   else if (w.ultimo) kp.push(['WDO agora', pts(w.ultimo), `${fmt(w.ultimo - (w.ajuste_anterior || w.ultimo), 1, true)} pts vs ajuste`]);
   const dataSess = w.sessao_anterior ? w.sessao_anterior.split('-').reverse().slice(0, 2).join('/') : '';
-  if (w.fechado_hoje && !w.ajuste_ontem) kp.push(['Ajuste de hoje', 'pendente', 'B3 publica até a abertura · anterior ' + pts(w.ajuste_usado_hoje)]);
+  if (!w.ajuste_ontem && w.ajuste_status === 'pendente') kp.push([w.fechado_hoje ? 'Ajuste de hoje' : 'Ajuste anterior', 'pendente', 'B3 mostra na abertura · anterior ' + pts(w.ajuste_usado_hoje || w.ajuste_anterior)]);
   else kp.push([w.fechado_hoje ? 'Ajuste de hoje' : 'Ajuste anterior', pts(w.ajuste_ontem ?? w.ajuste_anterior), (w.ajuste_status === 'oficial' || !w.ajuste_status ? 'B3' : 'B3 · ' + w.ajuste_status) + (dataSess ? ' · ' + dataSess : '')]);
   kp.push([w.fechado_hoje ? 'Fechamento de hoje' : 'Fechamento anterior', pts(w.fechamento_ontem), w.fechado_hoje ? 'máx ' + pts(w.maxima_ontem) + ' · mín ' + pts(w.minima_ontem) : dataSess]);
   kp.push(['Amplitude típica', a.pts ? fmt(a.pts, 0) + ' pts' : '—', a.fonte ? `${a.n} pregões · ${a.fonte}` : '']);
